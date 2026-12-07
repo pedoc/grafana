@@ -1,0 +1,73 @@
+name: Build Grafana 13.3.2 for Windows Server 2012 R2
+
+# Grafana 13.x builds with the Makefile directly (no pkg/build wrapper) and does
+# not force CGO for Windows, so no source patch is needed. The Go requirement is
+# exactly go1.27.4, which go-legacy-win7 provides while keeping Windows Server
+# 2012 R2 support.
+
+on:
+  push:
+    branches: [art/win2012-13.3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GRAFANA_VERSION: "13.3.2"
+  LEGACY_GO_VERSION: "1.27.4-1"
+  GOTOOLCHAIN: local
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up go-legacy-win7 toolchain
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/go-legacy.tar.gz \
+            "https://github.com/thongtech/go-legacy-win7/releases/download/v${LEGACY_GO_VERSION}/go-legacy-win7-${LEGACY_GO_VERSION}.linux_amd64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/go-legacy"
+          tar -xzf /tmp/go-legacy.tar.gz -C "$RUNNER_TEMP/go-legacy"
+          GOROOT="$RUNNER_TEMP/go-legacy/go-legacy-win7"
+          echo "GOROOT=$GOROOT" >> "$GITHUB_ENV"
+          echo "$GOROOT/bin" >> "$GITHUB_PATH"
+          "$GOROOT/bin/go" version
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: grafana-${{ env.GRAFANA_VERSION }}-go-${{ env.LEGACY_GO_VERSION }}-${{ hashFiles('go.sum', 'pkg/services/preference/go.sum') }}
+          restore-keys: |
+            grafana-${{ env.GRAFANA_VERSION }}-go-${{ env.LEGACY_GO_VERSION }}-
+
+      - name: Build grafana.exe (windows/amd64, CGO disabled)
+        run: |
+          set -euo pipefail
+          go version
+          make build-go OS=windows ARCH=amd64 CGO_ENABLED=0
+          ls -lh bin/windows/amd64/grafana.exe
+
+      - name: Package with official Windows assets
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/grafana.zip \
+            "https://dl.grafana.com/oss/release/grafana-${GRAFANA_VERSION}.windows-amd64.zip"
+          unzip -q /tmp/grafana.zip -d "$RUNNER_TEMP/package"
+          PKG="$RUNNER_TEMP/package/grafana-${GRAFANA_VERSION}"
+          cp bin/windows/amd64/grafana.exe "$PKG/bin/grafana.exe"
+          cd "$RUNNER_TEMP/package"
+          zip -qr "grafana-${GRAFANA_VERSION}-win2012-amd64.zip" "grafana-${GRAFANA_VERSION}"
+          ls -lh "grafana-${GRAFANA_VERSION}-win2012-amd64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grafana-${{ env.GRAFANA_VERSION }}-win2012-amd64
+          path: ${{ runner.temp }}/package/grafana-${{ env.GRAFANA_VERSION }}-win2012-amd64.zip
+          if-no-files-found: error
