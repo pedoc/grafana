@@ -295,7 +295,10 @@ func setBuildEnv(opts BuildOpts) error {
 
 	if opts.goos != GoOSLinux && opts.goos != GoOSDarwin {
 		// needed for archs other than linux/amd64, linux/arm64, darwin/arm64 and darwin/amd64
-		opts.cgo = true
+		// ART: allow a pure-Go Windows build (modernc sqlite) for legacy Windows targets
+		if os.Getenv("GRAFANA_ALLOW_NO_CGO") == "" {
+			opts.cgo = true
+		}
 	}
 
 	if strings.HasPrefix(opts.goarch, "armv") {
